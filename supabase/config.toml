@@ -15,3 +15,8 @@ verify_jwt = false
 [functions.comprador-licitacion]
 # La llama la app con la sesión de la persona: se exige JWT.
 verify_jwt = true
+
+[functions.compra-agil-api]
+# Prueba en paralelo de la API v2. La llama pg_cron sin JWT; exige
+# `x-cron-secreto` (la misma clave del Vault que compra-agil-reciente).
+verify_jwt = false

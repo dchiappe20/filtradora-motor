@@ -31,6 +31,7 @@ const funciones = readdirSync(raiz, { withFileTypes: true })
 test("hay funciones que probar", () => {
   assert.ok(funciones.includes("compra-agil-reciente"));
   assert.ok(funciones.includes("licitaciones-reciente"));
+  assert.ok(funciones.includes("compra-agil-api"));
 });
 
 for (const nombre of funciones) {
