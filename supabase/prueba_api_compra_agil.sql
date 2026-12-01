@@ -189,7 +189,11 @@ begin
 end $$;
 
 -- Las que aún no tienen detalle (productos), las más antiguas primero.
--- Después de 3 intentos fallidos se dejan de pedir.
+-- Sólo las publicadas desde que empezó la prueba: las anteriores ya las tiene la
+-- copia, y pedir el detalle de cada una que cambia (unas 1.500 por hora en hora
+-- punta) se comería el cupo del ticket. Después de 3 intentos fallidos se dejan
+-- de pedir, y con 7.000 consultas en el día (70% del cupo) se dejan para mañana:
+-- Licitaciones, que sí ven los clientes, tiene prioridad.
 create or replace function public.ca_api_sin_detalle(p_limite int default 80)
 returns text[]
 language sql
@@ -198,9 +202,14 @@ security definer
 set search_path = motor, pg_catalog, pg_temp
 as $$
   select coalesce(array_agg(codigo), '{}')
-    from (select codigo from motor.ca_api
-           where detalle_en is null and detalle_fallos < 3
-           order by visto_primero
+    from (select a.codigo
+            from motor.ca_api a, motor.ca_api_estado e
+           where e.id = 1
+             and a.detalle_en is null and a.detalle_fallos < 3
+             and a.publicada >= (e.inicio at time zone 'America/Santiago')
+             and (select coalesce(sum(consultas), 0) from motor.consumo_ticket
+                   where dia = (now() at time zone 'UTC')::date) < 7000
+           order by a.visto_primero
            limit greatest(coalesce(p_limite, 80), 0)) x;
 $$;
 
@@ -240,8 +249,10 @@ begin
     update motor.ca_api_estado set cursor = greatest(coalesce(cursor, p_cursor), p_cursor) where id = 1;
   end if;
 
-  select count(*) into v_pendientes from motor.ca_api
-   where detalle_en is null and detalle_fallos < 3;
+  select count(*) into v_pendientes
+    from motor.ca_api a, motor.ca_api_estado e
+   where e.id = 1 and a.detalle_en is null and a.detalle_fallos < 3
+     and a.publicada >= (e.inicio at time zone 'America/Santiago');
 
   insert into motor.ca_api_corridas (detalle)
   values (coalesce(p_corrida, '{}'::jsonb) || jsonb_build_object('pendientes_al_cerrar', v_pendientes));
@@ -411,7 +422,7 @@ revoke all on motor.ca_api_resumen_diario, motor.ca_api_salud_diaria from anon, 
 
 
 -- ── pg_cron ──────────────────────────────────────────────────────────────────
--- Se programan cuando la función `compra-agil-api` ya está desplegada:
+-- Programados el 01-12-2026 (al encenderlos se reinicia `inicio`):
 --
 --   select cron.schedule('ca-api-prueba',    '3-59/5 * * * *', $$ select motor.disparar_ca_api_prueba() $$);
 --   select cron.schedule('ca-portal-marcar', '4-59/5 * * * *', $$ select motor.ca_portal_marcar() $$);
