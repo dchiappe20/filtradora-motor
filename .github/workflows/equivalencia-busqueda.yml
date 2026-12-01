@@ -11,6 +11,7 @@ on:
       - 'processor.py'
       - 'datos_nube.py'
       - 'supabase/busqueda.sql'
+      - 'supabase/reglas.sql'
       - 'pruebas/equivalencia_busqueda.py'
       - '.github/workflows/equivalencia-busqueda.yml'
   workflow_dispatch: {}

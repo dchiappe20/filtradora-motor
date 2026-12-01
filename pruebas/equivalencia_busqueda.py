@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""equivalencia_busqueda.py — El texto de búsqueda de la base = el de Python.
+"""equivalencia_busqueda.py — La búsqueda de la base = la de Python.
 
 Plan de MP Reader web, fase 3a. La base de búsqueda (supabase/busqueda.sql)
 guarda, por cada producto, el texto en que se buscan las reglas. Tiene que ser
@@ -10,14 +10,25 @@ difiere en un carácter, una regla podría calzar en un lado y no en el otro.
 Lee las dos tablas de la copia (public.compra_agil y public.licitaciones), arma
 el texto con Python y lo compara con el de la base, producto por producto.
 
+Después, para cada empresa, filtra con sus reglas en los dos lados
+(`processor.filtrar_licitaciones` sobre la copia y `motor.filtrar_empresa` en la
+base, fase 3b) y exige que encuentren exactamente las mismas filas.
+
 Los productos tocados en la copia después de la última sincronización (corre
 cada minuto) se cuentan aparte como «en tránsito»: no son diferencias.
+
+Los registros de Actions son públicos: aquí sólo se imprimen totales. El detalle
+de cada diferencia (empresa, código, regla) queda en la tabla privada
+motor.bq_prueba_diferencias.
 
 Necesita SUPABASE_URL y SUPABASE_SERVICE_KEY. Sólo imprime conteos y códigos
 (datos públicos de Mercado Público), nunca la clave.
 """
+import contextlib
+import io
 import os
 import sys
+from datetime import datetime, timezone
 
 import pandas as pd
 import requests
@@ -108,11 +119,75 @@ def comparar(tabla, mapeo):
     # Lo que falta o sobra por una sincronización a medio camino (<3 min) no cuenta.
     reciente = pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=3)
     faltan = solo_copia[solo_copia["actualizado"] < reciente]
-    return len(distintos) + len(faltan) + (len(solo_base) if len(solo_base) > 20 else 0)
+    errores = len(distintos) + len(faltan) + (len(solo_base) if len(solo_base) > 20 else 0)
+
+    # Códigos que no se pueden comparar todavía: en tránsito o a medio sincronizar.
+    dudosos = set(unido.loc[en_transito | (unido["_merge"] != "both"), "numero_adquisicion"].dropna())
+    dudosos |= set(unido.loc[unido["_merge"] == "right_only", "codigo"].dropna())
+    return errores, copia, df, dudosos
 
 
-errores = comparar("compra_agil", datos_nube.MAPEO_COMPRA_AGIL)
-errores += comparar("licitaciones", datos_nube.MAPEO_LICITACIONES)
-print("\nRESULTADO:", "OK, el texto de la base es igual al de Python" if errores == 0
+def reglas_por_empresa():
+    r = requests.post(f"{URL}/rest/v1/rpc/bq_reglas_prueba", headers=H, timeout=60, json={})
+    r.raise_for_status()
+    por = {}
+    for f in r.json():
+        por.setdefault(f["empresa_id"], []).append(f["texto"])
+    return por
+
+
+def filtrar_en_base(empresa, tabla):
+    r = requests.post(f"{URL}/rest/v1/rpc/bq_filtrar_prueba", headers=H, timeout=300,
+                      json={"p_empresa": empresa, "p_tabla": tabla})
+    r.raise_for_status()
+    return r.json()
+
+
+def comparar_filtrado(tabla, copia, df, dudosos, reglas, corrida):
+    """Mismas filas (código y número de producto) en los dos lados, por empresa."""
+    total_py = total_bq = 0
+    diferencias = []
+    malas = 0
+    for empresa, lista in reglas.items():
+        # `filtrar_licitaciones` imprime conteos: no van al registro público.
+        with contextlib.redirect_stdout(io.StringIO()):
+            filtrado = processor.filtrar_licitaciones(df.copy(), lista)
+        directas = set()
+        if filtrado is not None and not filtrado.empty:
+            idx = filtrado.index[filtrado["FILTRO_APLICADO"] != "Incluida por ID compartida"]
+            directas = set(zip(copia.loc[idx, "numero_adquisicion"], copia.loc[idx, "n"].astype(int)))
+        base = {(f["codigo"], int(f["n"])) for f in filtrar_en_base(empresa, tabla)}
+
+        py = {x for x in directas if x[0] not in dudosos}
+        bq = {x for x in base if x[0] not in dudosos}
+        total_py += len(py)
+        total_bq += len(bq)
+        solo_py, solo_bq = py - bq, bq - py
+        if solo_py or solo_bq:
+            malas += 1
+            for c, n in sorted(solo_py)[:50]:
+                diferencias.append({"tabla": tabla, "empresa": empresa, "codigo": c, "n": n, "falta_en": "base"})
+            for c, n in sorted(solo_bq)[:50]:
+                diferencias.append({"tabla": tabla, "empresa": empresa, "codigo": c, "n": n, "falta_en": "python"})
+
+    print(f"\n== filtrado de {tabla}: {len(reglas)} empresas · filas encontradas: "
+          f"python {total_py}, base {total_bq} · empresas con diferencias: {malas}")
+    if diferencias:
+        requests.post(f"{URL}/rest/v1/rpc/bq_prueba_anotar", headers=H, timeout=60,
+                      json={"p_corrida": corrida, "p_detalles": diferencias}).raise_for_status()
+        print(f"   {len(diferencias)} diferencia(s) anotadas en motor.bq_prueba_diferencias")
+    return len(diferencias)
+
+
+corrida = datetime.now(timezone.utc).isoformat()
+reglas = reglas_por_empresa()
+errores = 0
+for tabla, mapeo in (("compra_agil", datos_nube.MAPEO_COMPRA_AGIL),
+                     ("licitaciones", datos_nube.MAPEO_LICITACIONES)):
+    e, copia, df, dudosos = comparar(tabla, mapeo)
+    errores += e
+    errores += comparar_filtrado(tabla, copia, df, dudosos, reglas, corrida)
+
+print("\nRESULTADO:", "OK, la base busca y filtra igual que Python" if errores == 0
       else f"{errores} diferencia(s)")
 sys.exit(1 if errores else 0)
