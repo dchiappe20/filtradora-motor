@@ -137,10 +137,19 @@ def reglas_por_empresa():
 
 
 def filtrar_en_base(empresa, tabla):
-    r = requests.post(f"{URL}/rest/v1/rpc/bq_filtrar_prueba", headers=H, timeout=300,
-                      json={"p_empresa": empresa, "p_tabla": tabla})
-    r.raise_for_status()
-    return r.json()
+    # Supabase entrega como mucho 1.000 filas por consulta: se pide por páginas,
+    # con un orden fijo para que no se repitan ni se salten filas.
+    filas, desde = [], 0
+    while True:
+        r = requests.post(f"{URL}/rest/v1/rpc/bq_filtrar_prueba", headers=H, timeout=300,
+                          params={"order": "codigo,n,regla_id", "offset": desde, "limit": PAGINA},
+                          json={"p_empresa": empresa, "p_tabla": tabla})
+        r.raise_for_status()
+        datos = r.json()
+        filas.extend(datos)
+        if len(datos) < PAGINA:
+            return filas
+        desde += PAGINA
 
 
 def comparar_filtrado(tabla, copia, df, dudosos, reglas, corrida):
