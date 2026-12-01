@@ -162,10 +162,12 @@ begin
   end if;
   v_ca_cods := coalesce(v_ca_cods, '{}');
 
-  -- Las que ya no están en la copia.
-  delete from motor.bq_compra_agil b
-   where not exists (select 1 from public.compra_agil c
-                      where c.empresa_id is null and c.numero_adquisicion = b.codigo);
+  -- Las que ya no están en la copia. Con EXCEPT (una pasada con hash, ~20 ms)
+  -- y no con NOT EXISTS, que hacía una búsqueda por código (~500 ms).
+  delete from motor.bq_compra_agil
+   where codigo in (select codigo from motor.bq_compra_agil
+                    except
+                    select numero_adquisicion from public.compra_agil where empresa_id is null);
   get diagnostics v_ca_borr = row_count;
 
   -- Las que cambiaron: se rehacen enteras (cabecera y productos).
@@ -217,9 +219,10 @@ begin
   end if;
   v_lic_cods := coalesce(v_lic_cods, '{}');
 
-  delete from motor.bq_licitaciones b
-   where not exists (select 1 from public.licitaciones l
-                      where l.empresa_id is null and l.numero_adquisicion = b.codigo);
+  delete from motor.bq_licitaciones
+   where codigo in (select codigo from motor.bq_licitaciones
+                    except
+                    select numero_adquisicion from public.licitaciones where empresa_id is null);
   get diagnostics v_lic_borr = row_count;
 
   delete from motor.bq_licitaciones where codigo = any(v_lic_cods);

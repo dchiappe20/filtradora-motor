@@ -194,6 +194,27 @@ def auditar_fila(fila, reglas_texto):
             
     return "N/A", "N/A", "N/A"
 
+def texto_busqueda(df):
+    """El texto en que se buscan las reglas, una entrada por fila del df.
+
+    Todas las columnas, en su orden, separadas por un espacio, en minúsculas y
+    sin á é í ó ú (la ñ y la ü se quedan). La base de búsqueda de Supabase arma
+    el mismo texto (`motor.bq_norm` en supabase/busqueda.sql) y
+    `pruebas/equivalencia_busqueda.py` exige que coincidan carácter a carácter:
+    si se cambia aquí, se cambia allá.
+    """
+    columnas = list(df.columns)
+    def _texto(col):
+        serie = df[col]
+        return serie.astype(str).where(serie.notna(), "")
+    search_series = _texto(columnas[0]).str.cat(
+        [_texto(c) for c in columnas[1:]], sep=' ', na_rep="").str.lower()
+    reemplazos = {'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u'}
+    for orig, reempl in reemplazos.items():
+        search_series = search_series.str.replace(orig, reempl, regex=False)
+    return search_series
+
+
 def filtrar_licitaciones(df, reglas_texto):
     if df is None or not reglas_texto: return None
 
@@ -211,15 +232,7 @@ def filtrar_licitaciones(df, reglas_texto):
     # con una regla. Las tres pantallas que llaman aquí ya normalizan antes, así
     # que en la práctica no hay nulos; esto es para que un df en crudo tampoco
     # rompa. Y `na_rep` evita que `str.cat` convierta la fila entera en NaN.
-    columnas = list(df.columns)
-    def _texto(col):
-        serie = df[col]
-        return serie.astype(str).where(serie.notna(), "")
-    search_series = _texto(columnas[0]).str.cat(
-        [_texto(c) for c in columnas[1:]], sep=' ', na_rep="").str.lower()
-    reemplazos = {'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u'}
-    for orig, reempl in reemplazos.items():
-        search_series = search_series.str.replace(orig, reempl, regex=False)
+    search_series = texto_busqueda(df)
 
     # A partir de aquí se trabaja sobre un array de numpy: las máscaras booleanas
     # se combinan sin el coste por elemento de pandas y se vuelve a Series al final.

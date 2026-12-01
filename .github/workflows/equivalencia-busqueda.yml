@@ -1,0 +1,35 @@
+name: Equivalencia de la búsqueda (base = Python)
+
+# La base de búsqueda de Supabase (supabase/busqueda.sql) arma el texto en que
+# se buscan las reglas. Esta prueba lo compara, producto por producto, con el
+# que arma `processor.texto_busqueda` desde la misma copia. Lee datos públicos
+# de Mercado Público; sólo imprime conteos y códigos.
+on:
+  push:
+    branches: [tanda-3]
+    paths:
+      - 'processor.py'
+      - 'datos_nube.py'
+      - 'supabase/busqueda.sql'
+      - 'pruebas/equivalencia_busqueda.py'
+      - '.github/workflows/equivalencia-busqueda.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  comparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Comparar
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python pruebas/equivalencia_busqueda.py
