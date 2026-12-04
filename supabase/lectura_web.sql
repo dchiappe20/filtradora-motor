@@ -292,3 +292,75 @@ as $$
 $$;
 revoke all on function core.mp_estado() from public, anon;
 grant execute on function core.mp_estado() to authenticated;
+
+
+-- ── Buscador (plan 5.5): busca en nombre, comprador, ID y productos ─────────
+-- Sólo entre lo que calza con la empresa. Cada palabra tiene que aparecer en
+-- la cabecera o en algún producto (en `texto`, normalizado igual que en
+-- busqueda.sql). Devuelve [{codigo, producto}], con el producto donde está la
+-- palabra que no aparece en la cabecera (para mostrar «Producto · …»).
+create or replace function core.mp_buscar(p_tabla text, p_q text, p_empresa uuid default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = core, motor, pg_catalog, pg_temp
+as $$
+declare
+  v_empresa  uuid := core.mp_empresa(p_empresa);
+  v_palabras text[];
+  v_res      jsonb;
+begin
+  select array_agg(replace(replace(replace(w, '\', '\\'), '%', '\%'), '_', '\_'))
+    into v_palabras
+    from (select w from unnest(regexp_split_to_array(motor.bq_norm(btrim(coalesce(p_q, ''))), '\s+')) as w
+           where w <> '' limit 8) x;
+  if v_palabras is null then
+    return '[]'::jsonb;
+  end if;
+
+  if p_tabla = 'compra_agil' then
+    with cand as (
+      select b.codigo, motor.bq_norm(concat_ws(' ', b.codigo, b.nombre, b.organismo, b.rut)) as cab
+        from motor.bq_compra_agil b
+       where b.codigo in (select codigo from motor.coinc_compra_agil where empresa_id = v_empresa)
+    )
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'codigo', c.codigo,
+             'producto', (select coalesce(nullif(p.nombre, ''), p.descripcion) from motor.bq_compra_agil_prod p
+                           where p.codigo = c.codigo
+                             and exists (select 1 from unnest(v_palabras) w
+                                          where c.cab not like '%' || w || '%' and p.texto like '%' || w || '%')
+                           order by p.n limit 1))), '[]'::jsonb)
+      into v_res
+      from cand c
+     where not exists (select 1 from unnest(v_palabras) w
+                        where c.cab not like '%' || w || '%'
+                          and not exists (select 1 from motor.bq_compra_agil_prod p
+                                           where p.codigo = c.codigo and p.texto like '%' || w || '%'));
+  elsif p_tabla = 'licitaciones' then
+    with cand as (
+      select b.codigo, motor.bq_norm(concat_ws(' ', b.codigo, b.nombre, b.organismo, b.rut)) as cab
+        from motor.bq_licitaciones b
+       where b.codigo in (select codigo from motor.coinc_licitaciones where empresa_id = v_empresa)
+    )
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'codigo', c.codigo,
+             'producto', (select i.descripcion from motor.bq_licitaciones_item i
+                           where i.codigo = c.codigo
+                             and exists (select 1 from unnest(v_palabras) w
+                                          where c.cab not like '%' || w || '%' and i.texto like '%' || w || '%')
+                           order by i.n limit 1))), '[]'::jsonb)
+      into v_res
+      from cand c
+     where not exists (select 1 from unnest(v_palabras) w
+                        where c.cab not like '%' || w || '%'
+                          and not exists (select 1 from motor.bq_licitaciones_item i
+                                           where i.codigo = c.codigo and i.texto like '%' || w || '%'));
+  else
+    raise exception 'tabla desconocida: %', p_tabla;
+  end if;
+  return v_res;
+end $$;
+revoke all on function core.mp_buscar(text, text, uuid) from public, anon;
+grant execute on function core.mp_buscar(text, text, uuid) to authenticated;
