@@ -129,7 +129,8 @@ as $$
   select coalesce(array_agg(codigo), '{}')
     from (select f.codigo
             from motor.ca_api_faltantes() f
-           where f.detalle_en is null and f.detalle_fallos < 3
+           -- Sin título: se bajaron antes del 04-12; la ficha lo trae, se pide otra vez.
+           where (f.detalle_en is null or f.nombre is null) and f.detalle_fallos < 3
              and (select coalesce(sum(consultas), 0) from motor.consumo_ticket
                    where dia = (now() at time zone 'UTC')::date) < 7000
            order by f.publicada desc
