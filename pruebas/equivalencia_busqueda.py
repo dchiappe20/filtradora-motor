@@ -152,9 +152,25 @@ def filtrar_en_base(empresa, tabla):
         desde += PAGINA
 
 
+def coincidencias_guardadas(empresa, tabla):
+    """Lo que dejó guardado el ciclo de cada minuto (fase 3c)."""
+    filas, desde = [], 0
+    while True:
+        r = requests.post(f"{URL}/rest/v1/rpc/bq_coincidencias_prueba", headers=H, timeout=120,
+                          params={"order": "codigo,n", "offset": desde, "limit": PAGINA},
+                          json={"p_empresa": empresa, "p_tabla": tabla})
+        r.raise_for_status()
+        datos = r.json()
+        filas.extend(datos)
+        if len(datos) < PAGINA:
+            return filas
+        desde += PAGINA
+
+
 def comparar_filtrado(tabla, copia, df, dudosos, reglas, corrida):
     """Mismas filas (código y número de producto) en los dos lados, por empresa."""
     total_py = total_bq = 0
+    total_guardadas = [0]
     diferencias = []
     malas = 0
     for empresa, lista in reglas.items():
@@ -166,21 +182,29 @@ def comparar_filtrado(tabla, copia, df, dudosos, reglas, corrida):
             idx = filtrado.index[filtrado["FILTRO_APLICADO"] != "Incluida por ID compartida"]
             directas = set(zip(copia.loc[idx, "numero_adquisicion"], copia.loc[idx, "n"].astype(int)))
         base = {(f["codigo"], int(f["n"])) for f in filtrar_en_base(empresa, tabla)}
+        guardadas = {(f["codigo"], int(f["n"])) for f in coincidencias_guardadas(empresa, tabla)}
 
         py = {x for x in directas if x[0] not in dudosos}
-        bq = {x for x in base if x[0] not in dudosos}
-        total_py += len(py)
-        total_bq += len(bq)
-        solo_py, solo_bq = py - bq, bq - py
-        if solo_py or solo_bq:
-            malas += 1
-            for c, n in sorted(solo_py)[:50]:
-                diferencias.append({"tabla": tabla, "empresa": empresa, "codigo": c, "n": n, "falta_en": "base"})
-            for c, n in sorted(solo_bq)[:50]:
-                diferencias.append({"tabla": tabla, "empresa": empresa, "codigo": c, "n": n, "falta_en": "python"})
+        mala = False
+        for nombre, lado in (("base", base), ("guardadas", guardadas)):
+            bq = {x for x in lado if x[0] not in dudosos}
+            if nombre == "base":
+                total_py += len(py)
+                total_bq += len(bq)
+            else:
+                total_guardadas[0] += len(bq)
+            for c, n in sorted(py - bq)[:50]:
+                diferencias.append({"tabla": tabla, "empresa": empresa, "codigo": c, "n": n,
+                                    "falta_en": nombre})
+            for c, n in sorted(bq - py)[:50]:
+                diferencias.append({"tabla": tabla, "empresa": empresa, "codigo": c, "n": n,
+                                    "sobra_en": nombre})
+            mala = mala or bool(py ^ bq)
+        malas += mala
 
     print(f"\n== filtrado de {tabla}: {len(reglas)} empresas · filas encontradas: "
-          f"python {total_py}, base {total_bq} · empresas con diferencias: {malas}")
+          f"python {total_py}, base {total_bq}, guardadas {total_guardadas[0]} · "
+          f"empresas con diferencias: {malas}")
     if diferencias:
         requests.post(f"{URL}/rest/v1/rpc/bq_prueba_anotar", headers=H, timeout=60,
                       json={"p_corrida": corrida, "p_detalles": diferencias}).raise_for_status()
