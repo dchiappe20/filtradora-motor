@@ -31,7 +31,10 @@ print("listado HTTP", r.status_code)
 items = (r.json().get("payload") or {}).get("items") or []
 if items:
     print("\n== campos de un item del listado"); print("\n".join(campos(items[0])))
-    time.sleep(1)
-    d = requests.get(f"{BASE}/{items[0]['codigo']}", headers=H, timeout=60)
+    for intento in range(4):
+        time.sleep(3 + intento * 5)
+        d = requests.get(f"{BASE}/{items[0]['codigo']}", headers=H, timeout=60)
+        if d.status_code != 429:
+            break
     print("\ndetalle HTTP", d.status_code)
     print("\n== campos del detalle"); print("\n".join(campos(d.json().get("payload") or {})))
