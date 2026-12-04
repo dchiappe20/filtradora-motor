@@ -1,4 +1,6 @@
-// compra-agil-api — PRUEBA EN PARALELO de la API oficial de Compra Ágil (v2).
+// compra-agil-api — PRUEBA EN PARALELO de la API oficial de Compra Ágil (v2) y,
+// desde el 04-12-2026, RESPALDO del portal: lo que la copia no tiene a los 20
+// minutos se pide aquí y se escribe en la copia (supabase/api_respaldo_completo.sql).
 //
 // Plan de MP Reader web, punto 2.1. Cada 5 minutos pregunta a la API qué
 // cotizaciones cambiaron desde la última vez y lo guarda en tablas de prueba
@@ -53,7 +55,7 @@ const CLAVE = claveServicio();
 export const TAMANO_PAGINA = 50;
 const MAX_PAGINAS = 30;              // 1.500 cambios: una hora punta entera
 const SOLAPE_MIN = 2;                // se repregunta un poco antes del cursor
-const HILOS_DETALLE = 2;
+const HILOS_DETALLE = 1;             // con 2 chocaba con Licitaciones: ~570 respuestas 429 al día
 const TIMEOUT_MS = 30_000;
 const LIMITE_LISTADO_MS = 70_000;    // más que esto listando y no queda para detalles
 const PRESUPUESTO_MS = 115_000;      // 150 s de pared en el plan gratis: margen para guardar
@@ -218,7 +220,7 @@ async function repasar(cuenta: Cuenta): Promise<Dict> {
     while (siguiente < sinDetalle.length && Date.now() - t0 < PRESUPUESTO_MS) {
       const codigo = sinDetalle[siguiente++];
       const pay = await pedir(new URL(`${URL_API}/${encodeURIComponent(codigo)}`), cuenta, cuenta.msDetalle);
-      if (pay) detalles.push({ codigo, productos: pay.productos_solicitados ?? [] });
+      if (pay) detalles.push({ codigo, nombre: pay.nombre ?? null, productos: pay.productos_solicitados ?? [] });
       else detalles.push({ codigo, fallo: true });
     }
   };
