@@ -35,9 +35,10 @@ permissions:
 jobs:
   repasar:
     runs-on: ubuntu-latest
-    # Una pasada mide 34-37 min de día. El corte de verdad lo pone el script
-    # (LIMITE_MINUTOS = 90); esto es la red de seguridad.
-    timeout-minutes: 100
+    # Una pasada mide 34-37 min de día con el portal sano. El corte de verdad lo
+    # pone el script (LIMITE_MINUTOS = 110); esto es la red de seguridad, con 40
+    # min para bajar las fichas de lo listado y guardar (ver barrido_llamados.py).
+    timeout-minutes: 150
     # MISMO grupo que los otros barridos de Compra Ágil: los tres escriben la
     # tabla compartida y nunca deben correr a la vez. El que llegue segundo
     # espera. (La función de cada 5 minutos no entra aquí: no toca lo de días
@@ -47,10 +48,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Clonar repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Preparar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
 

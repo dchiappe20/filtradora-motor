@@ -66,7 +66,15 @@ DIAS_REPASO = 10
 # por página, contra menos de 1 s de madrugada. Con 40 la de las 11:00 quedó a
 # 3 minutos del corte, y un día lento habría dejado días sin mirar. Con 90 hay
 # margen de sobra y sigue cabiendo entre dos pasadas (3 h).
-LIMITE_MINUTOS = 90
+#
+# 04-12-2026: subido a 110. Con el portal lento (504 en cada página, desde el
+# 18-11 y peor el 03-12), la pasada de las 08:00 llegaba al corte a medio listar
+# y el runner la mataba a los 100 min antes de guardar lo ya bajado. Ahora el
+# runner corta a los 150: quedan 40 min para bajar las fichas de lo listado y
+# guardar. Desde el 04-12 el paso a 2do llamado llega además por la API oficial
+# (supabase/respaldo_segundo_llamado.sql), así que un repaso cortado ya no deja
+# a los clientes sin 2do llamado.
+LIMITE_MINUTOS = 110
 
 
 def _log(mensaje, progreso=None, publico=None):
