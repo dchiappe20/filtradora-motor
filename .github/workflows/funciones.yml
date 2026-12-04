@@ -123,7 +123,7 @@ jobs:
       - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
         if: steps.elegir.outputs.lista != ''
         with:
-          version: latest
+          version: 2.122.1   # fija: «latest» pregunta a la API de GitHub y a veces topa su límite
 
       - name: Desplegar
         if: steps.elegir.outputs.lista != ''
