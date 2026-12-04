@@ -17,16 +17,18 @@
 -- Fuera de horario un chequeo no cambia de estado (de noche y el fin de semana
 -- casi no se publica). Un feriado puede dar un aviso falso: se nota en el texto.
 --
--- Avisos por correo a los super_admin (los mismos del aviso del ticket), desde
+-- Avisos por correo a soporte@rendapps.cl (`motor.salud_config.para`), desde
 -- contacto@rendapps.cl, por la cola de correos programados de Themein:
 --   · al pasar a falla, con la causa probable y qué revisar;
 --   · cada 6 horas mientras siga fallando;
 --   · al recuperarse.
--- `motor.salud_config.correos` en false deja todo funcionando pero sin enviar.
+-- `motor.salud_config.correos` en false deja todo funcionando pero sin enviar
+-- (activado el 04-12-2026).
 
 create table if not exists motor.salud_config (
   id      int primary key default 1 check (id = 1),
-  correos boolean not null default false
+  correos boolean not null default false,
+  para    text[] not null default '{soporte@rendapps.cl}'
 );
 insert into motor.salud_config (id) values (1) on conflict do nothing;
 
@@ -160,13 +162,13 @@ declare
   v_quien uuid;
   v_para  text[];
 begin
-  if not coalesce((select correos from motor.salud_config where id = 1), false) then
+  select case when correos then para end into v_para from motor.salud_config where id = 1;
+  if coalesce(cardinality(v_para), 0) = 0 then
     return false;
   end if;
   select id into v_quien from core.usuarios
    where rol = 'super_admin' order by (email ilike '%@rendapps.cl') desc, email limit 1;
-  v_para := public.ticket_correos_aviso();
-  if v_quien is null or coalesce(cardinality(v_para), 0) = 0 then
+  if v_quien is null then
     return false;
   end if;
   insert into core.correos_programados (buzon, creado_por, enviar_en, datos)
