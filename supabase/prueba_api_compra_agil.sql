@@ -133,6 +133,7 @@ as $$
 declare
   v_nuevas int := 0;
   v_cambiadas int := 0;
+  v_llamado2 int := 0;
 begin
   with entrada as (
     select distinct on (i->>'codigo')
@@ -185,7 +186,13 @@ begin
     into v_nuevas, v_cambiadas
     from escrito;
 
-  return jsonb_build_object('nuevas', v_nuevas, 'cambiadas', v_cambiadas);
+  -- Respaldo del 04-12 (respaldo_segundo_llamado.sql): el paso a 2do llamado
+  -- va a la copia compartida al tiro.
+  v_llamado2 := motor.ca_api_pasar_segundo_llamado(
+    array(select i->>'codigo' from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) i
+           where i #>> '{convocatoria,estado_convocatoria}' = '2'));
+
+  return jsonb_build_object('nuevas', v_nuevas, 'cambiadas', v_cambiadas, 'a_segundo_llamado', v_llamado2);
 end $$;
 
 -- Las que aún no tienen detalle (productos), las más antiguas primero.
