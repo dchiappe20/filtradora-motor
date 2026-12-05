@@ -20,3 +20,9 @@ verify_jwt = true
 # Prueba en paralelo de la API v2. La llama pg_cron sin JWT; exige
 # `x-cron-secreto` (la misma clave del Vault que compra-agil-reciente).
 verify_jwt = false
+
+[functions.clientes-web]
+# La llama MP Reader web desde el navegador. Sin verify_jwt para poder contestar
+# el OPTIONS de CORS; la función exige la sesión preguntándole a la base
+# (core.mp_acceso) con el token de la persona.
+verify_jwt = false

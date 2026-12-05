@@ -214,7 +214,8 @@ grant execute on function core.mp_licitaciones(uuid) to authenticated;
 
 
 -- ── Ficha: productos y qué calzó en cada uno ─────────────────────────────────
--- Sólo de algo que calza con la empresa: no sirve para leer la copia entera.
+-- Sólo de algo que calza con la empresa o de un comprador que la persona sigue
+-- (clientes_web.sql): no sirve para leer la copia entera.
 create or replace function core.mp_detalle(p_tabla text, p_codigo text, p_empresa uuid default null)
 returns jsonb
 language plpgsql
@@ -227,7 +228,11 @@ declare
   v_res     jsonb;
 begin
   if p_tabla = 'compra_agil' then
-    if not exists (select 1 from motor.coinc_compra_agil where empresa_id = v_empresa and codigo = p_codigo) then
+    if not exists (select 1 from motor.coinc_compra_agil where empresa_id = v_empresa and codigo = p_codigo)
+       and not exists (select 1 from motor.bq_compra_agil b join core.marcas m
+                         on m.usuario_id = auth.uid() and m.tipo = 'cliente' and m.modulo = 'compradores'
+                        and core.mp_rut(m.item) = core.mp_rut(b.rut)
+                       where b.codigo = p_codigo) then
       return null;
     end if;
     select jsonb_build_object(
@@ -247,7 +252,11 @@ begin
       into v_res
       from motor.bq_compra_agil b where b.codigo = p_codigo;
   elsif p_tabla = 'licitaciones' then
-    if not exists (select 1 from motor.coinc_licitaciones where empresa_id = v_empresa and codigo = p_codigo) then
+    if not exists (select 1 from motor.coinc_licitaciones where empresa_id = v_empresa and codigo = p_codigo)
+       and not exists (select 1 from motor.bq_licitaciones b join core.marcas m
+                         on m.usuario_id = auth.uid() and m.tipo = 'cliente' and m.modulo = 'compradores'
+                        and core.mp_rut(m.item) = core.mp_rut(b.rut)
+                       where b.codigo = p_codigo) then
       return null;
     end if;
     select jsonb_build_object(
