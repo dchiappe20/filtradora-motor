@@ -48,7 +48,11 @@ declare
   v_uid     uuid := auth.uid();
   v_ahora   timestamp := (now() at time zone 'America/Santiago');
   v_res     jsonb;
+  v_visita  timestamp;
 begin
+  -- Lo publicado después de la visita anterior al módulo es «nuevo» (tanda 3).
+  select (m.creada_en at time zone 'America/Santiago') into v_visita from core.marcas m
+   where m.usuario_id = v_uid and m.tipo = 'ajuste' and m.modulo = 'clientes_visita' and m.item = 'ultima';
   with ruts as (
     select distinct core.mp_rut(item) as rut from core.marcas
      where usuario_id = v_uid and tipo = 'cliente' and modulo = 'compradores'
@@ -74,11 +78,14 @@ begin
     ) x order by r, f desc nulls last
   )
   select jsonb_build_object(
+    'ultima_visita', to_char(v_visita, 'YYYY-MM-DD HH24:MI'),
     'seguidos', coalesce((select jsonb_agg(jsonb_build_object(
         'rut', s.rut,
         'nombre', n.organismo,
         'ca', (select count(*) from ca where ca.r = s.rut),
-        'li', (select count(*) from li where li.r = s.rut)) order by n.organismo nulls last, s.rut)
+        'li', (select count(*) from li where li.r = s.rut),
+        'nuevas', (select count(*) from ca where ca.r = s.rut and motor.ca_api_ts(ca.publicada) > v_visita)
+                + (select count(*) from li where li.r = s.rut and motor.ca_api_ts(li.publicada) > v_visita)) order by n.organismo nulls last, s.rut)
       from ruts s left join nombres n on n.r = s.rut), '[]'::jsonb),
     'compra_agil', coalesce((select jsonb_agg(jsonb_build_object(
         'codigo', b.codigo, 'nombre', b.nombre, 'organismo', b.organismo, 'rut', b.rut,
@@ -90,7 +97,8 @@ begin
         'calza', exists (select 1 from motor.coinc_compra_agil k where k.empresa_id = v_empresa and k.codigo = b.codigo),
         'leida', exists (select 1 from mias m where m.tipo = 'visto' and m.modulo = 'compra_agil' and m.item = b.codigo),
         'fijada', exists (select 1 from mias m where m.tipo = 'fijado' and m.modulo = 'compra_agil' and m.item = b.codigo),
-        'cliente_seguido', true
+        'cliente_seguido', true,
+        'nueva', coalesce(motor.ca_api_ts(b.publicada) > v_visita, false)
       ) order by motor.ca_api_ts(b.publicada) desc nulls last) from ca b), '[]'::jsonb),
     'licitaciones', coalesce((select jsonb_agg(jsonb_build_object(
         'codigo', b.codigo, 'nombre', b.nombre, 'organismo', b.organismo, 'rut', b.rut,
@@ -102,13 +110,28 @@ begin
         'calza', exists (select 1 from motor.coinc_licitaciones k where k.empresa_id = v_empresa and k.codigo = b.codigo),
         'leida', exists (select 1 from mias m where m.tipo = 'visto' and m.modulo = 'licitaciones' and m.item = b.codigo),
         'fijada', exists (select 1 from mias m where m.tipo = 'fijado' and m.modulo = 'licitaciones' and m.item = b.codigo),
-        'cliente_seguido', true
+        'cliente_seguido', true,
+        'nueva', coalesce(motor.ca_api_ts(b.publicada) > v_visita, false)
       ) order by motor.ca_api_ts(b.publicada) desc nulls last) from li b), '[]'::jsonb))
     into v_res;
   return v_res;
 end $$;
 revoke all on function core.mp_clientes(uuid) from public, anon;
 grant execute on function core.mp_clientes(uuid) to authenticated;
+
+-- Anota la visita al módulo Clientes (la web la llama después de leer).
+create or replace function core.mp_clientes_visita()
+returns void
+language sql
+security definer
+set search_path = core, pg_catalog, pg_temp
+as $$
+  insert into core.marcas (usuario_id, tipo, modulo, item, creada_en)
+  select auth.uid(), 'ajuste', 'clientes_visita', 'ultima', now() where auth.uid() is not null
+  on conflict (usuario_id, tipo, modulo, item) do update set creada_en = now();
+$$;
+revoke all on function core.mp_clientes_visita() from public, anon;
+grant execute on function core.mp_clientes_visita() to authenticated;
 
 
 -- El comprador de una cotización o licitación que está en la copia.
