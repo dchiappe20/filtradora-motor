@@ -141,12 +141,14 @@ begin
                           'apagada', r.texto in (select item from apagadas),
                           'ca', coalesce(ca.n, 0),
                           'li', coalesce(li.n, 0),
-                          'pendiente', coalesce(rc.pendiente, true)
+                          'pendiente', coalesce(rc.pendiente, true),
+                          'sin_calce_30', coalesce(rk.ultima, rk.desde) < now() - interval '30 days'
                         ) order by r.orden, r.texto)
                    from public.filtros_reglas r
                    left join ca on ca.regla_id = r.id
                    left join li on li.regla_id = r.id
                    left join motor.reglas_compiladas rc on rc.regla_id = r.id
+                   left join motor.reglas_calce rk on rk.regla_id = r.id  -- reglas_calce.sql
                   where r.categoria_id = c.id), '[]'::jsonb)
              ) order by c.nombre)
         from public.filtros_categorias c
