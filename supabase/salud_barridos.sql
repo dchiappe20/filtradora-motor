@@ -57,6 +57,25 @@ alter table motor.salud_bitacora  enable row level security;
 revoke all on motor.salud_config, motor.salud_chequeos, motor.salud_bitacora from anon, authenticated;
 
 
+-- ── Feriados: no son días hábiles (08-12-2026) ──────────────────────────────
+-- En feriado casi no se publica (el 08-12-2026 hubo 45 licitaciones contra
+-- ~1.500 un día normal) y el chequeo avisaba falla y recuperación a cada rato.
+-- Agregar los feriados de cada año nuevo.
+create table if not exists motor.feriados (fecha date primary key, nombre text not null);
+alter table motor.feriados enable row level security;
+revoke all on motor.feriados from anon, authenticated;
+insert into motor.feriados (fecha, nombre) values
+  ('2026-12-08', 'Inmaculada Concepción'), ('2026-12-25', 'Navidad'),
+  ('2027-01-01', 'Año Nuevo'), ('2027-03-26', 'Viernes Santo'), ('2027-03-27', 'Sábado Santo'),
+  ('2027-05-01', 'Día del Trabajo'), ('2027-05-21', 'Glorias Navales'), ('2027-06-21', 'Pueblos Indígenas'),
+  ('2027-06-28', 'San Pedro y San Pablo'), ('2027-07-16', 'Virgen del Carmen'), ('2027-08-15', 'Asunción de la Virgen'),
+  ('2027-09-17', 'Feriado adicional Fiestas Patrias'), ('2027-09-18', 'Independencia Nacional'),
+  ('2027-09-19', 'Glorias del Ejército'), ('2027-10-11', 'Encuentro de Dos Mundos'),
+  ('2027-10-31', 'Iglesias Evangélicas y Protestantes'), ('2027-11-01', 'Todos los Santos'),
+  ('2027-12-08', 'Inmaculada Concepción'), ('2027-12-25', 'Navidad')
+on conflict do nothing;
+
+
 -- ── Qué dice cada chequeo ahora ──────────────────────────────────────────────
 -- aplica = false: fuera de su horario (no cambia el estado).
 create or replace function motor.salud_medir()
@@ -68,7 +87,8 @@ set search_path = motor, public, pg_catalog, pg_temp
 as $$
 declare
   cl        timestamp := now() at time zone 'America/Santiago';
-  habil     boolean := extract(isodow from cl) <= 5;
+  habil     boolean := extract(isodow from cl) <= 5
+                       and not exists (select 1 from motor.feriados f where f.fecha = cl::date);
   hora      numeric := extract(hour from cl) + extract(minute from cl) / 60.0;
   v_ca      timestamp;
   v_lic     timestamp;
