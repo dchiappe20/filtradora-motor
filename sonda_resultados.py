@@ -60,11 +60,17 @@ def licitaciones():
 
 def compra_agil():
     print("=== COMPRA ÁGIL ===", flush=True)
-    d0 = (date.today() - timedelta(days=4)).isoformat()
-    params = {"page_number": 1, "page_size": 40, "order_by": "recent", "date_from": d0, "date_to": d0}
-    r = requests.get(compra_agil_api.API_URL, params=params, headers=compra_agil_api._HEADERS, timeout=60)
-    print("listado sin filtro de estado:", r.status_code, flush=True)
-    if r.status_code != 200:
+    import time
+    d0 = (date.today() - timedelta(days=3)).isoformat()
+    r = None
+    for intento in range(6):
+        params = {"page_number": 1 + intento, "page_size": 12, "order_by": "recent", "date_from": d0, "date_to": d0}
+        r = requests.get(compra_agil_api.API_URL, params=params, headers=compra_agil_api._HEADERS, timeout=60)
+        print("listado sin filtro de estado, página", 1 + intento, ":", r.status_code, flush=True)
+        if r.status_code == 200:
+            break
+        time.sleep(5)
+    if r is None or r.status_code != 200:
         return
     pl = r.json().get("payload") or {}
     res = pl.get("resultados") or pl.get("items") or pl.get("data") or []
@@ -94,10 +100,6 @@ def compra_agil():
 
 
 if __name__ == "__main__":
-    try:
-        licitaciones()
-    except Exception as e:
-        print("licitaciones falló:", type(e).__name__, e)
     try:
         compra_agil()
     except Exception as e:
