@@ -26,7 +26,7 @@
 --     lo que la persona sigue.
 --   · Cierre movido, 2do llamado, suspendida…: sólo de lo que la persona fijó,
 --     lo que su empresa ofertó y lo de sus compradores seguidos.
---   · Publicaciones nuevas de sus compradores seguidos (7 días).
+--   · Publicaciones nuevas de sus compradores seguidos (3 días).
 
 -- ── Tablas ───────────────────────────────────────────────────────────────────
 create table if not exists motor.vigiladas (
@@ -324,18 +324,18 @@ begin
         or (c.tipo = 'estado' and (c.calza or c.fijada or c.ofertada or c.cliente)
             and lower(coalesce(c.despues, '')) in ('desierta', 'revocada', 'suspendida', 'cancelada'))
     union all
-    -- Lo nuevo de los compradores seguidos (7 días).
+    -- Lo nuevo de los compradores seguidos (3 días).
     select 'n:' || b.codigo, 'nueva', 'compra_agil', b.codigo, b.nombre, b.organismo, null, null, null,
            (motor.ca_api_ts(b.publicada) at time zone 'America/Santiago'), true, 'cliente'
       from motor.bq_compra_agil b
      where core.mp_rut(b.rut) in (select r from ruts)
-       and motor.ca_api_ts(b.publicada) > (now() at time zone 'America/Santiago') - interval '7 days'
+       and motor.ca_api_ts(b.publicada) > (now() at time zone 'America/Santiago') - interval '3 days'
     union all
     select 'n:' || b.codigo, 'nueva', 'licitaciones', b.codigo, b.nombre, b.organismo, null, null, null,
            (motor.ca_api_ts(b.publicada) at time zone 'America/Santiago'), true, 'cliente'
       from motor.bq_licitaciones b
      where core.mp_rut(b.rut) in (select r from ruts)
-       and motor.ca_api_ts(b.publicada) > (now() at time zone 'America/Santiago') - interval '7 days'
+       and motor.ca_api_ts(b.publicada) > (now() at time zone 'America/Santiago') - interval '3 days'
   )
   select jsonb_build_object(
            'ultima_visita', v_visita,
