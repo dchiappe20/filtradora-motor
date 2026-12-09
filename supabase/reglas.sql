@@ -69,6 +69,9 @@ begin
       end if;
     end loop;
     return '(?:' || array_to_string(piezas, '|') || ')';
+  elsif length(t) > 2 and left(t, 1) = '*' and right(t, 1) = '*' then
+    -- «*x*» (web, 09-12-2026): la palabra también dentro de otra («teleman» → «atelemans»).
+    return motor.regla_escape(substr(t, 2, length(t) - 2));
   elsif right(t, 1) = '*' then
     return '\y' || motor.regla_escape(left(t, -1)) || '\w*';
   elsif left(t, 1) = '*' then
