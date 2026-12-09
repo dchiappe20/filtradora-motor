@@ -1,0 +1,39 @@
+name: Resultados (quién ganó)
+
+# Le pregunta al portal en qué quedó lo que MP Reader vigila (ver resultados.py
+# y supabase/resultados.sql). Lo dispara Supabase a las 07, 13 y 19 h de Chile
+# (`resultados-07/13/19`); el cron de aquí es respaldo. Repetirlo no hace daño:
+# cada código se pregunta a lo más cada 3 horas.
+on:
+  schedule:
+    - cron: '23 12 * * *'
+  workflow_dispatch:
+    inputs:
+      ranura:
+        description: 'Turno (lo pone Supabase; vacío a mano)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  resultados:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: resultados
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Preguntar al portal
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          MP_TICKET: ${{ secrets.MP_TICKET || secrets.MP_TICKET_AMILAB }}
+          TZ: America/Santiago
+        run: python resultados.py
