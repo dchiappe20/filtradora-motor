@@ -375,3 +375,144 @@ select cron.schedule('resultados-13', '0 * * * *',
   $cron$ select motor.disparar_si_toca('resultados.yml', 13, '{"ranura":"13"}'::jsonb) $cron$);
 select cron.schedule('resultados-19', '0 * * * *',
   $cron$ select motor.disparar_si_toca('resultados.yml', 19, '{"ranura":"19"}'::jsonb) $cron$);
+
+-- ── Módulo «Resultados» de MP Reader (tanda 3) ───────────────────────────────
+-- Lo que ya cerró y le importa a la empresa (calzó, ofertó, fijó o es de un
+-- cliente seguido), con su ganador, y el ranking de quién gana. El detalle de
+-- cada una (todas las ofertas con precios por producto) va aparte para no
+-- traer megas de golpe.
+create or replace function core.mp_visibles(p_empresa uuid, p_uid uuid)
+returns table (tabla text, codigo text)
+language sql
+stable
+security definer
+set search_path = core, motor, public, pg_catalog, pg_temp
+as $$
+  select v.tabla, v.codigo
+    from motor.vigiladas v
+   where p_empresa = any(v.empresas)
+      or exists (select 1 from core.marcas f where f.usuario_id = p_uid and f.tipo = 'fijado'
+                  and f.modulo = v.tabla and f.item = v.codigo)
+      or (v.tabla = 'licitaciones' and exists (select 1 from public.foro_ofertadas o
+                  where o.empresa_id = p_empresa and o.codigo = v.codigo))
+      or core.mp_rut(v.rut) in (select core.mp_rut(m.item) from core.marcas m
+                  where m.usuario_id = p_uid and m.tipo = 'cliente' and m.modulo = 'compradores');
+$$;
+revoke all on function core.mp_visibles(uuid, uuid) from public, anon, authenticated;
+
+create or replace function core.mp_resultados(p_empresa uuid default null, p_dias int default 90)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = core, motor, public, pg_catalog, pg_temp
+as $$
+declare
+  v_empresa uuid := core.mp_empresa(p_empresa);
+  v_uid     uuid := auth.uid();
+  v_rut     text;
+  v_res     jsonb;
+begin
+  select core.mp_rut(rut) into v_rut from core.empresas where id = v_empresa;
+  with vis as (
+    select v.* from motor.vigiladas v
+      join core.mp_visibles(v_empresa, v_uid) s on s.tabla = v.tabla and s.codigo = v.codigo
+     where not v.abierta and v.cerrada_en > now() - make_interval(days => least(greatest(p_dias, 1), 400))
+  ), ofe as (
+    select r.* from motor.resultados r join vis on vis.tabla = r.tabla and vis.codigo = r.codigo
+  )
+  select jsonb_build_object(
+    'rut_empresa', v_rut,
+    'resultados', coalesce((select jsonb_agg(jsonb_build_object(
+        'tabla', v.tabla, 'codigo', v.codigo, 'nombre', v.nombre, 'organismo', v.organismo, 'rut', v.rut,
+        'publicada', v.publicada, 'cerrada_en', v.cerrada_en, 'estado', v.estado, 'final', v.final,
+        'oferentes', v.oferentes, 'orden_compra', v.orden_compra, 'monto_total', v.monto_total,
+        'url_acta', v.url_acta, 'calza', v_empresa = any(v.empresas),
+        'ganadores', (select coalesce(jsonb_agg(jsonb_build_object('rut', o.rut, 'proveedor', o.proveedor, 'monto', o.monto_total)
+                                       order by o.monto_total desc nulls last), '[]'::jsonb)
+                        from ofe o where o.tabla = v.tabla and o.codigo = v.codigo and o.ganador),
+        'ofertas', (select count(*) from ofe o where o.tabla = v.tabla and o.codigo = v.codigo),
+        'mi_oferta', (select jsonb_build_object('monto', o.monto_total, 'ganador', o.ganador)
+                        from ofe o where o.tabla = v.tabla and o.codigo = v.codigo and o.rut = v_rut limit 1)
+      ) order by v.cerrada_en desc) from vis v), '[]'::jsonb),
+    'ranking', coalesce((select jsonb_agg(x order by (x->>'ganadas')::int desc, (x->>'monto_ganado')::numeric desc nulls last) from (
+        select jsonb_build_object(
+                 'rut', o.rut, 'proveedor', max(o.proveedor),
+                 'ganadas', count(*) filter (where o.ganador),
+                 'ofertas', count(*),
+                 'ofertas_ca', count(*) filter (where o.tabla = 'compra_agil'),
+                 'ganadas_ca', count(*) filter (where o.tabla = 'compra_agil' and o.ganador),
+                 'monto_ganado', sum(o.monto_total) filter (where o.ganador),
+                 'ultima', max(v.cerrada_en),
+                 'eres_tu', o.rut = v_rut) as x
+          from ofe o join vis v on v.tabla = o.tabla and v.codigo = o.codigo
+         group by o.rut
+         order by count(*) filter (where o.ganador) desc, sum(o.monto_total) filter (where o.ganador) desc nulls last
+         limit 300) y), '[]'::jsonb))
+    into v_res;
+  return v_res;
+end $$;
+revoke all on function core.mp_resultados(uuid, int) from public, anon;
+grant execute on function core.mp_resultados(uuid, int) to authenticated;
+
+create or replace function core.mp_resultado_detalle(p_tabla text, p_codigo text, p_empresa uuid default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = core, motor, public, pg_catalog, pg_temp
+as $$
+declare
+  v_empresa uuid := core.mp_empresa(p_empresa);
+begin
+  if not exists (select 1 from core.mp_visibles(v_empresa, auth.uid()) s where s.tabla = p_tabla and s.codigo = p_codigo) then
+    return null;
+  end if;
+  return (select coalesce(jsonb_agg(jsonb_build_object('rut', r.rut, 'proveedor', r.proveedor, 'ganador', r.ganador,
+                                                       'monto', r.monto_total, 'detalle', r.detalle)
+                                    order by r.ganador desc, r.monto_total nulls last), '[]'::jsonb)
+            from motor.resultados r where r.tabla = p_tabla and r.codigo = p_codigo);
+end $$;
+revoke all on function core.mp_resultado_detalle(text, text, uuid) from public, anon;
+grant execute on function core.mp_resultado_detalle(text, text, uuid) to authenticated;
+
+-- Último precio pagado: por cada palabra que calzó en un producto (el «trozo»),
+-- las últimas compras ganadas cuyo producto la contiene. Sólo de lo que la
+-- empresa ve en Resultados.
+create or replace function core.mp_precios(p_trozos text[], p_empresa uuid default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = core, motor, public, pg_catalog, pg_temp
+as $$
+declare
+  v_empresa uuid := core.mp_empresa(p_empresa);
+  v_res     jsonb;
+begin
+  with t as (
+    select distinct lower(btrim(x)) as trozo from unnest(coalesce(p_trozos, '{}')) x where length(btrim(x)) >= 3 limit 40
+  ), lineas as (
+    select t.trozo, v.tabla, v.codigo, v.organismo, v.cerrada_en, r.proveedor,
+           d->>'descripcion' as descripcion, nullif(d->>'cantidad', '')::numeric as cantidad,
+           nullif(d->>'precio_unitario', '')::numeric as precio
+      from t
+      join motor.resultados r on r.ganador
+      join motor.vigiladas v on v.tabla = r.tabla and v.codigo = r.codigo
+                            and v.cerrada_en > now() - interval '365 days'
+      join core.mp_visibles(v_empresa, auth.uid()) s on s.tabla = v.tabla and s.codigo = v.codigo
+     cross join lateral jsonb_array_elements(r.detalle) d
+     where motor.bq_norm(d->>'descripcion') like '%' || replace(replace(motor.bq_norm(t.trozo), '%', ''), '_', '') || '%'
+       and nullif(d->>'precio_unitario', '')::numeric > 1
+  ), ult as (
+    select *, row_number() over (partition by trozo order by cerrada_en desc) as n from lineas
+  )
+  select coalesce(jsonb_object_agg(trozo, lista), '{}'::jsonb) into v_res
+    from (select trozo, jsonb_agg(jsonb_build_object('tabla', tabla, 'codigo', codigo, 'organismo', organismo,
+                   'fecha', cerrada_en, 'proveedor', proveedor, 'descripcion', left(descripcion, 160),
+                   'cantidad', cantidad, 'precio', precio) order by cerrada_en desc) as lista
+            from ult where n <= 5 group by trozo) z;
+  return v_res;
+end $$;
+revoke all on function core.mp_precios(text[], uuid) from public, anon;
+grant execute on function core.mp_precios(text[], uuid) to authenticated;
