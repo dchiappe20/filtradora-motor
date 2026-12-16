@@ -66,6 +66,7 @@ jobs:
           psql "$DESTINO" -v ON_ERROR_STOP=0 -q -f out/core.sql > /dev/null 2> out/errores_core.txt || true
           echo "errores core: $(grep -c ERROR out/errores_core.txt)"
           grep ERROR out/errores_core.txt | sed -E 's/^psql:[^:]+:[0-9]+: //' | sort | uniq -c | head -20
+          psql "$DESTINO" -q -v ON_ERROR_STOP=1 -f migracion/core_sin_llaves.sql
           pg_dump "$ORIGEN" --data-only --no-owner $T | PGOPTIONS='-c session_replication_role=replica' psql "$DESTINO" -q -v ON_ERROR_STOP=0 > /dev/null 2> out/errores_core_datos.txt || true
           echo "errores datos core: $(grep -c ERROR out/errores_core_datos.txt)"
           grep ERROR out/errores_core_datos.txt | cut -c1-110 | sort | uniq -c | head -10
@@ -86,7 +87,7 @@ jobs:
           grep ERROR out/errores_datos.txt | cut -c1-110 | sort | uniq -c | head -20
       - name: Comparar conteos
         run: |
-          q="select string_agg(schemaname||'.'||relname||' '||n_live_tup, E'\n' order by 1) from pg_stat_user_tables where schemaname in ('motor','public')"
+          q="select string_agg(schemaname||'.'||relname||' '||n_live_tup, E'\n' order by schemaname, relname) from pg_stat_user_tables where schemaname in ('motor','public','core')"
           psql "$ORIGEN"  -tAc "analyze" >/dev/null 2>&1 || true
           psql "$DESTINO" -tAc "analyze" >/dev/null 2>&1 || true
           psql "$ORIGEN"  -tAc "$q" > out/origen.txt

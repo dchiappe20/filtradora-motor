@@ -15,3 +15,9 @@ create or replace function core.tengo_permiso(p_app text, p_permiso text) return
 create or replace function core.mp_rut(p text) returns text
   language sql immutable parallel safe set search_path to 'pg_catalog'
   as $$ select upper(regexp_replace(coalesce(p, ''), '[^0-9kK]', '', 'g')) $$;
+create or replace function core.rut_valido(p text) returns boolean
+  language sql immutable set search_path to 'pg_catalog' as $$ select true $$;
+create or replace function core.es_vendedor_rendapps() returns boolean
+  language sql stable set search_path to 'pg_catalog' as $$ select false $$;
+create or replace function core.puede_usar_buzon(p text) returns boolean
+  language sql stable set search_path to 'pg_catalog' as $$ select false $$;
