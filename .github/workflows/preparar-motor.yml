@@ -1,0 +1,77 @@
+# Fase 2 de la migración del motor: deja listo el proyecto nuevo sin
+# encender nada. Corre a mano o al cambiar migracion/preparar.txt.
+#
+# - Copia a Vault del motor las claves internas (sin mostrarlas) y la
+#   conexión a la base compartida («base_compartida_url»).
+# - Despliega las funciones Edge del motor en el proyecto nuevo y les pone
+#   el secreto MP_TICKET.
+# - Crea los puentes (copia de core, entrega de correos) y los trabajos
+#   programados, APAGADOS salvo la copia de core.
+#
+# Repo público: no se imprime ningún valor.
+
+name: Preparar motor
+
+on:
+  push:
+    branches: [migracion]
+    paths: ['migracion/preparar.txt']
+  workflow_dispatch:
+
+concurrency:
+  group: migrar-motor
+  cancel-in-progress: false
+
+env:
+  DESTINO_REF: yvwlgpranhmrsexnnhvl
+
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ORIGEN: ${{ secrets.ORIGEN_DB_URL }}
+      DESTINO: ${{ secrets.DESTINO_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cliente de Postgres
+        run: sudo apt-get -qq update && sudo apt-get -qq install -y postgresql-client >/dev/null
+      - name: Vault del motor
+        run: |
+          for n in github_actions_token compra_agil_reciente_secreto licitaciones_reciente_secreto; do
+            V=$(psql "$ORIGEN" -tAc "select decrypted_secret from vault.decrypted_secrets where name = '$n'")
+            [ -n "$V" ] || { echo "no está en origen: $n"; continue; }
+            echo "::add-mask::$V"
+            psql "$DESTINO" -q -v n="$n" -v v="$V" <<'SQL'
+          select vault.update_secret(id, :'v') from vault.secrets where name = :'n';
+          select vault.create_secret(:'v', :'n') where not exists (select 1 from vault.secrets where name = :'n');
+          SQL
+            echo "copiada: $n"
+          done
+          echo "::add-mask::$ORIGEN"
+          psql "$DESTINO" -q -v v="$ORIGEN" <<'SQL'
+          select vault.update_secret(id, :'v') from vault.secrets where name = 'base_compartida_url';
+          select vault.create_secret(:'v', 'base_compartida_url') where not exists (select 1 from vault.secrets where name = 'base_compartida_url');
+          SQL
+          echo "copiada: base_compartida_url"
+      - name: Puentes y trabajos programados (apagados)
+        run: psql "$DESTINO" -q -v ON_ERROR_STOP=1 -f migracion/destino_puentes.sql && echo "puentes listos"
+      - name: Probar la copia de core
+        run: psql "$DESTINO" -tAc "select core.sincronizar_copia()"
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
+        with:
+          version: 2.122.1
+      - name: Funciones Edge en el proyecto nuevo
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          TICKET: ${{ secrets.MP_TICKET_AMILAB }}
+        run: |
+          echo "::add-mask::$TICKET"
+          supabase secrets set --project-ref "$DESTINO_REF" "MP_TICKET=$TICKET" > /dev/null && echo "secreto MP_TICKET listo"
+          for f in $(find supabase/functions -mindepth 2 -maxdepth 2 -name index.ts | cut -d/ -f3 | grep -v '^_' | sort); do
+            if supabase functions deploy "$f" --project-ref "$DESTINO_REF" --use-api > /tmp/out.txt 2>&1; then
+              echo "desplegada: $f"
+            else
+              echo "FALLÓ: $f"; tail -5 /tmp/out.txt
+            fi
+          done
