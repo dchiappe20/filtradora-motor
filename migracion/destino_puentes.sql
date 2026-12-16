@@ -100,11 +100,9 @@ begin
     ('entregar-correos',      '* * * * *',      'select core.entregar_correos()'),
     ('limpiar-cron-diario',   '50 4 * * *',     'delete from cron.job_run_details where end_time < now() - interval ''2 days''')
   ) v(nombre, horario, orden) loop
-    perform cron.schedule(j.nombre, j.horario,
-      case when j.nombre like 'limpiar%' then j.orden else t || j.orden end);
-    if j.nombre <> 'limpiar-cron-diario' then
-      update cron.job set active = false where jobname = j.nombre;
-    end if;
+    perform cron.alter_job(
+      cron.schedule(j.nombre, j.horario, case when j.nombre like 'limpiar%' then j.orden else t || j.orden end),
+      active := (j.nombre = 'limpiar-cron-diario'));
   end loop;
   -- La copia de core sí corre desde ya: sólo lee de la base compartida.
   perform cron.schedule('copia-core', '*/5 * * * *', t || 'select core.sincronizar_copia()');
