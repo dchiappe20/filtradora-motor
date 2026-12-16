@@ -1,1 +1,1 @@
-primera copia
+segunda copia: core mínimo y datos con replica

@@ -43,6 +43,32 @@ jobs:
           [ -n "$ORIGEN" ] && [ -n "$DESTINO" ] || { echo "Faltan ORIGEN_DB_URL o DESTINO_DB_URL"; exit 1; }
           psql "$ORIGEN"  -tAc "select 'origen ok'"  2>&1 | sed -E 's#postgres(ql)?://[^ ]*#<url>#g'
           psql "$DESTINO" -tAc "select 'destino ok'" 2>&1 | sed -E 's#postgres(ql)?://[^ ]*#<url>#g'
+      - name: Limpiar destino (solo la base nueva)
+        run: |
+          psql "$DESTINO" -q -v ON_ERROR_STOP=1 <<'SQL'
+          drop schema if exists motor cascade;
+          drop schema if exists core cascade;
+          do $$ declare r record; begin
+            for r in select format('drop table if exists public.%I cascade', tablename) q from pg_tables where schemaname = 'public'
+              union all select format('drop view if exists public.%I cascade', viewname) from pg_views where schemaname = 'public'
+              union all select format('drop function if exists %s cascade', p.oid::regprocedure) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                         where n.nspname = 'public' and p.prokind = 'f' and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+              union all select format('drop sequence if exists public.%I cascade', sequencename) from pg_sequences where schemaname = 'public'
+            loop execute r.q; end loop; end $$;
+          SQL
+          echo "destino limpio"
+      - name: Core mínimo (tablas de solo lectura y funciones sin usuario)
+        run: |
+          mkdir -p out
+          psql "$DESTINO" -q -v ON_ERROR_STOP=1 -f migracion/core_minimo.sql
+          T="-t core.apps -t core.empresa_apps -t core.empresas -t core.usuarios -t core.usuario_roles -t core.marcas -t core.correos_programados"
+          pg_dump "$ORIGEN" --schema-only --no-owner --no-privileges $T -f out/core.sql
+          psql "$DESTINO" -v ON_ERROR_STOP=0 -q -f out/core.sql > /dev/null 2> out/errores_core.txt || true
+          echo "errores core: $(grep -c ERROR out/errores_core.txt)"
+          grep ERROR out/errores_core.txt | sed -E 's/^psql:[^:]+:[0-9]+: //' | sort | uniq -c | head -20
+          pg_dump "$ORIGEN" --data-only --no-owner $T | PGOPTIONS='-c session_replication_role=replica' psql "$DESTINO" -q -v ON_ERROR_STOP=0 > /dev/null 2> out/errores_core_datos.txt || true
+          echo "errores datos core: $(grep -c ERROR out/errores_core_datos.txt)"
+          grep ERROR out/errores_core_datos.txt | cut -c1-110 | sort | uniq -c | head -10
       - name: Estructura
         run: |
           mkdir -p out
@@ -50,12 +76,12 @@ jobs:
           grep -c '^CREATE' out/estructura.sql | sed 's/^/objetos CREATE: /'
           psql "$DESTINO" -v ON_ERROR_STOP=0 -q -f out/estructura.sql > /dev/null 2> out/errores_estructura.txt || true
           echo "errores de estructura: $(grep -c ERROR out/errores_estructura.txt)"
-          grep ERROR out/errores_estructura.txt | sed -E 's/"[^"]{40,}"/"…"/g' | sort | uniq -c | sort -rn | head -40
+          grep ERROR out/errores_estructura.txt | sed -E 's/^psql:[^:]+:[0-9]+: //' | sort | uniq -c | sort -rn | head -40
       - name: Datos
         run: |
-          pg_dump "$ORIGEN" --data-only --no-owner --disable-triggers -n motor -n public -Fc -f out/datos.dump
-          ls -l out/datos.dump | awk '{print "tamaño del respaldo: " $5 " bytes"}'
-          pg_restore -d "$DESTINO" --data-only --no-owner --disable-triggers out/datos.dump 2> out/errores_datos.txt || true
+          pg_dump "$ORIGEN" --data-only --no-owner -n motor -n public -f out/datos.sql
+          ls -l out/datos.sql | awk '{print "tamaño del respaldo: " $5 " bytes"}'
+          PGOPTIONS='-c session_replication_role=replica' psql "$DESTINO" -q -v ON_ERROR_STOP=0 -f out/datos.sql > /dev/null 2> out/errores_datos.txt || true
           echo "errores de datos: $(grep -c ERROR out/errores_datos.txt)"
           grep ERROR out/errores_datos.txt | cut -c1-110 | sort | uniq -c | head -20
       - name: Comparar conteos
