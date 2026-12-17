@@ -77,7 +77,7 @@ declare
 begin
   for j in select * from (values
     ('compra-agil-reciente',  '1-59/5 * * * *', 'select motor.disparar_compra_agil_reciente()'),
-    ('licitaciones-reciente', '* * * * *',      'select motor.disparar_licitaciones_reciente()'),
+    ('licitaciones-reciente', '*/5 * * * *',    'select motor.disparar_licitaciones_reciente()'),
     ('barrido-nocturno',      '0 * * * *',      'select motor.disparar_si_toca(''descarga-nocturna.yml'', 1)'),
     ('licitaciones-nocturno', '0 * * * *',      'select motor.disparar_si_toca(''licitaciones-nocturno.yml'', 3)'),
     ('foros-nocturno',        '0 * * * *',      'select motor.disparar_si_toca(''foros-nocturno.yml'', 5)'),
