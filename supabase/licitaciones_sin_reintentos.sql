@@ -48,3 +48,11 @@ revoke all on function public.licitaciones_codigos_nuevos(text[], date) from pub
 grant execute on function public.licitaciones_codigos_nuevos(text[], date) to service_role;
 
 select cron.alter_job(jobid, schedule := '*/5 * * * *') from cron.job where jobname = 'licitaciones-reciente';
+
+-- El disparador saltaba los minutos impares («cada 2 minutos»): con el cron cada
+-- 5 min eso lo dejaba en cada 10. La frecuencia ahora la decide sólo el cron.
+do $$ begin
+  execute replace(pg_get_functiondef('motor.disparar_licitaciones_reciente(boolean)'::regprocedure),
+    E'  if not p_forzar and extract(minute from ahora_cl)::int % 2 = 1 then\n    return ''cada 2 minutos'';\n  end if;\n',
+    E'  -- La frecuencia la decide el cron (cada 5 min desde el 17-12).\n');
+end $$;
