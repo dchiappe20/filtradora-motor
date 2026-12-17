@@ -1,0 +1,87 @@
+# Corte del motor (fase 3/4). Corre al cambiar migracion/corte.txt en la rama
+# `migracion`. La PRIMERA palabra del archivo decide:
+#   probar  -> crea el servidor remoto en la base compartida y mide, sin cambiar nada
+#   cortar  -> apaga el motor viejo, copia los datos al día, deja las tablas
+#              remotas en la base compartida y enciende el motor nuevo
+#   volver  -> deshace el corte (tablas locales de vuelta, motor viejo encendido)
+# Repo público: no se imprime ningún dato.
+
+name: Cortar motor
+
+on:
+  push:
+    branches: [migracion]
+    paths: ['migracion/corte.txt']
+  workflow_dispatch:
+
+concurrency:
+  group: migrar-motor
+  cancel-in-progress: false
+
+jobs:
+  corte:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ORIGEN: ${{ secrets.ORIGEN_DB_URL }}
+      DESTINO: ${{ secrets.DESTINO_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cliente de Postgres 17
+        run: |
+          sudo apt-get -qq install -y postgresql-common >/dev/null
+          yes | sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh >/dev/null 2>&1
+          sudo apt-get -qq install -y postgresql-client-17 >/dev/null
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+      - name: Qué hacer
+        id: modo
+        run: echo "modo=$(head -1 migracion/corte.txt | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - name: Servidor remoto en la base compartida
+        if: steps.modo.outputs.modo == 'probar' || steps.modo.outputs.modo == 'cortar'
+        run: |
+          eval "$(python3 - <<'PY'
+          import os, shlex, urllib.parse as u
+          p = u.urlparse(os.environ['DESTINO'])
+          for k, v in dict(H=p.hostname, P=str(p.port or 5432), D=(p.path or '/postgres')[1:] or 'postgres',
+                           U=u.unquote(p.username or ''), W=u.unquote(p.password or '')).items():
+              print(f"export {k}={shlex.quote(v)}")
+          PY
+          )"
+          echo "::add-mask::$W"
+          psql "$ORIGEN" -q -v ON_ERROR_STOP=1 -v host="$H" -v port="$P" -v dbname="$D" -v user="$U" -v pass="$W" -f migracion/fdw_servidor.sql
+          echo "servidor remoto listo"
+      - name: Probar
+        if: steps.modo.outputs.modo == 'probar'
+        run: psql "$ORIGEN" -v ON_ERROR_STOP=1 -f migracion/fdw_probar.sql 2>&1 | grep -vE '^(DROP|CREATE|IMPORT)' | sed -E 's#postgres(ql)?://[^ ]*#<url>#g'
+      - name: Cortar
+        if: steps.modo.outputs.modo == 'cortar'
+        run: |
+          echo "1) motor viejo apagado:"
+          psql "$ORIGEN" -tA -v ON_ERROR_STOP=1 -v activo=false -f migracion/cron_origen.sql
+          sleep 60
+          echo "2) copia final de datos"
+          psql "$DESTINO" -q -v ON_ERROR_STOP=1 <<'SQL'
+          do $$ declare r record; begin
+            for r in select format('truncate table %I.%I cascade', schemaname, tablename) q
+                       from pg_tables where schemaname in ('motor', 'public') loop
+              execute r.q;
+            end loop;
+          end $$;
+          SQL
+          pg_dump "$ORIGEN" --data-only --no-owner -n motor -n public -f datos.sql
+          PGOPTIONS='-c session_replication_role=replica' psql "$DESTINO" -q -v ON_ERROR_STOP=0 -f datos.sql > /dev/null 2> errores.txt || true
+          echo "errores de datos: $(grep -c ERROR errores.txt)"; grep ERROR errores.txt | cut -c1-100 | sort | uniq -c | head
+          rm -f datos.sql
+          echo "3) tablas remotas en la base compartida:"
+          psql "$ORIGEN" -tA -v ON_ERROR_STOP=1 -f migracion/fdw_cortar.sql
+          echo "4) motor nuevo encendido:"
+          psql "$DESTINO" -tA -v ON_ERROR_STOP=1 -v activo=true -f migracion/cron_destino.sql
+          echo "5) prueba de lectura remota:"
+          psql "$ORIGEN" -tAc "select 'compra_agil remota: ' || count(*) from public.compra_agil"
+      - name: Volver atrás
+        if: steps.modo.outputs.modo == 'volver'
+        run: |
+          psql "$DESTINO" -tA -v ON_ERROR_STOP=1 -v activo=false -f migracion/cron_destino.sql
+          psql "$ORIGEN" -q -v ON_ERROR_STOP=1 -f migracion/fdw_volver.sql
+          psql "$ORIGEN" -tA -v ON_ERROR_STOP=1 -v activo=true -f migracion/cron_origen.sql
+          echo "vuelto atrás"
