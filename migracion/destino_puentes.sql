@@ -25,7 +25,7 @@ begin
   if not pg_try_advisory_xact_lock(hashtext('core.sincronizar_copia')) then
     return jsonb_build_object('saltada', true);
   end if;
-  foreach v_t in array array['apps','empresas','empresa_apps','usuarios','usuario_roles','marcas'] loop
+  foreach v_t in array array['apps','empresas','empresa_apps','planes','usuarios','usuario_roles','marcas'] loop
     select string_agg(quote_ident(a.attname), ', ' order by a.attnum),
            string_agg(quote_ident(a.attname) || ' ' || format_type(a.atttypid, a.atttypmod), ', ' order by a.attnum)
       into v_cols, v_defs
@@ -125,3 +125,42 @@ do $$ declare r record; begin
     execute r.q;
   end loop;
 end $$;
+
+-- 6. Lo que los workers de Python le piden a `core` por la API (17-12): la lista
+--    de empresas con MP Reader y sus límites, y los compradores seguidos.
+--    Sin esto el barrido nocturno falla con «Invalid schema: core».
+create table if not exists core.planes (
+  app_codigo text not null, codigo text not null, nombre text, descripcion text, precio_uf numeric,
+  limites jsonb, orden integer, vigente boolean, flow_plan_id text, periodo text,
+  precio_activacion_uf numeric, precio_anual_uf numeric, flow_plan_id_anual text, precio_evento_extra_uf numeric,
+  primary key (app_codigo, codigo));
+
+create or replace function core.empresas_de_app(p_codigo_app text)
+returns jsonb language sql stable security definer set search_path = core, pg_catalog, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'nombre', e.nombre, 'plan', ea.plan,
+                                               'limites', coalesce(p.limites, '{}'::jsonb)) order by e.nombre), '[]'::jsonb)
+  from core.empresas e
+  join core.empresa_apps ea on ea.empresa_id = e.id
+  join core.apps a          on a.id = ea.app_id
+  left join core.planes p   on p.app_codigo = a.codigo and p.codigo = ea.plan
+  where a.codigo = p_codigo_app and e.estado = 'activa' and ea.estado = 'activa';
+$$;
+revoke all on function core.empresas_de_app(text) from public, anon, authenticated;
+grant execute on function core.empresas_de_app(text) to service_role;
+
+create or replace function core.compradores_seguidos()
+returns table (rut text, seguidores integer) language sql stable security definer set search_path = core, pg_catalog, pg_temp as $$
+  select m.item as rut, count(*)::integer as seguidores
+    from core.marcas m
+   where m.tipo = 'cliente' and m.modulo = 'compradores' and btrim(coalesce(m.item, '')) <> ''
+   group by m.item order by count(*) desc, m.item;
+$$;
+revoke all on function core.compradores_seguidos() from public, anon, authenticated;
+grant execute on function core.compradores_seguidos() to service_role;
+
+grant select on all tables in schema core to service_role;
+grant insert, update, delete on core.correos_programados to service_role;
+
+-- La API también expone `core` (solo service_role tiene permisos ahí).
+alter role authenticator set pgrst.db_schemas = 'public, graphql_public, core';
+notify pgrst, 'reload config';
