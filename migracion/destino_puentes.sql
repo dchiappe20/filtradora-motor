@@ -164,3 +164,9 @@ grant insert, update, delete on core.correos_programados to service_role;
 -- La API también expone `core` (solo service_role tiene permisos ahí).
 alter role authenticator set pgrst.db_schemas = 'public, graphql_public, core';
 notify pgrst, 'reload config';
+
+-- 7. Los workers y funciones Edge entran como service_role, que heredaba los 8 s
+--    del authenticator: ca_api_cerrar_corrida pasó de 8 s con el atraso de la
+--    noche del 17-12 y la API dejó de cerrar corridas (y la salud culpó al ticket).
+alter role service_role set statement_timeout = '120s';
+notify pgrst, 'reload config';
