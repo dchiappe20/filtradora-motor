@@ -38,7 +38,8 @@ import { filasDeRespuesta, HILOS, URL_API } from "./ficha.ts";
 declare const EdgeRuntime: { waitUntil(promesa: Promise<unknown>): void } | undefined;
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const TICKET = Deno.env.get("MP_TICKET") ?? "";
+// El ticket: secreto de la función o, si no está, el Vault de la base (mp_ticket).
+let TICKET = Deno.env.get("MP_TICKET") ?? "";
 
 function claveServicio(): string {
   const antigua = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -276,6 +277,13 @@ Deno.serve(async (req) => {
     console.error("no se pudo comprobar la clave:", sinTicket(String(e)));
   }
   if (!autorizado) return new Response("no autorizado", { status: 401 });
+  if (!TICKET) {
+    try {
+      TICKET = (await rpc<string | null>("mp_ticket", {})) ?? "";
+    } catch (_) {
+      // sin Vault: se queda vacío y contesta 500 abajo
+    }
+  }
   if (!TICKET) return new Response("falta MP_TICKET en los secretos de la función", { status: 500 });
 
   const trabajo = repasarYAnotar();

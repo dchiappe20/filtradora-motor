@@ -3,8 +3,9 @@
 #
 # - Copia a Vault del motor las claves internas (sin mostrarlas) y la
 #   conexión a la base compartida («base_compartida_url»).
-# - Despliega las funciones Edge del motor en el proyecto nuevo y les pone
-#   el secreto MP_TICKET.
+# - Copia el ticket de Mercado Público (MP_TICKET_AMILAB) al Vault del motor.
+#   Las funciones Edge se despliegan con el conector (el token de GitHub no
+#   tiene acceso a la organización nueva).
 # - Crea los puentes (copia de core, entrega de correos) y los trabajos
 #   programados, APAGADOS salvo la copia de core.
 #
@@ -58,20 +59,14 @@ jobs:
         run: psql "$DESTINO" -q -v ON_ERROR_STOP=1 -f migracion/destino_puentes.sql && echo "puentes listos"
       - name: Probar la copia de core
         run: psql "$DESTINO" -tAc "select core.sincronizar_copia()"
-      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
-        with:
-          version: 2.122.1
-      - name: Funciones Edge en el proyecto nuevo
+      - name: Ticket de Mercado Público al Vault del motor
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           TICKET: ${{ secrets.MP_TICKET_AMILAB }}
         run: |
+          [ -n "$TICKET" ] || { echo "falta MP_TICKET_AMILAB"; exit 1; }
           echo "::add-mask::$TICKET"
-          supabase secrets set --project-ref "$DESTINO_REF" "MP_TICKET=$TICKET" > /dev/null && echo "secreto MP_TICKET listo"
-          for f in $(find supabase/functions -mindepth 2 -maxdepth 2 -name index.ts | cut -d/ -f3 | grep -v '^_' | sort); do
-            if supabase functions deploy "$f" --project-ref "$DESTINO_REF" --use-api > /tmp/out.txt 2>&1; then
-              echo "desplegada: $f"
-            else
-              echo "FALLÓ: $f"; tail -5 /tmp/out.txt
-            fi
-          done
+          psql "$DESTINO" -q -v v="$TICKET" <<'SQL'
+          select vault.update_secret(id, :'v') from vault.secrets where name = 'mp_ticket';
+          select vault.create_secret(:'v', 'mp_ticket') where not exists (select 1 from vault.secrets where name = 'mp_ticket');
+          SQL
+          psql "$DESTINO" -tAc "select 'ticket en Vault: ' || (length(public.mp_ticket()) > 0)"

@@ -107,3 +107,12 @@ begin
   -- La copia de core sí corre desde ya: sólo lee de la base compartida.
   perform cron.schedule('copia-core', '*/5 * * * *', t || 'select core.sincronizar_copia()');
 end $$;
+
+-- 4. El ticket de la API de Mercado Público para las funciones Edge, desde Vault
+--    («mp_ticket», lo copia el Action desde el secreto MP_TICKET_AMILAB).
+create or replace function public.mp_ticket() returns text
+  language sql stable security definer set search_path to 'pg_catalog' as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'mp_ticket'
+$$;
+revoke all on function public.mp_ticket() from public, anon, authenticated;
+grant execute on function public.mp_ticket() to service_role;

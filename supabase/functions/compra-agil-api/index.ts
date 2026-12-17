@@ -34,7 +34,8 @@
 declare const EdgeRuntime: { waitUntil(promesa: Promise<unknown>): void } | undefined;
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const TICKET = Deno.env.get("MP_TICKET") ?? "";
+// El ticket: secreto de la función o, si no está, el Vault de la base (mp_ticket).
+let TICKET = Deno.env.get("MP_TICKET") ?? "";
 const URL_API = "https://api2.mercadopublico.cl/v2/compra-agil";
 const ORIGEN = "compra-agil-prueba";
 
@@ -300,6 +301,13 @@ Deno.serve(async (req) => {
     console.error("no se pudo comprobar la clave:", sinTicket(String(e)));
   }
   if (!autorizado) return new Response("no autorizado", { status: 401 });
+  if (!TICKET) {
+    try {
+      TICKET = (await rpc<string | null>("mp_ticket", {})) ?? "";
+    } catch (_) {
+      // sin Vault: se queda vacío y contesta 500 abajo
+    }
+  }
   if (!TICKET) return new Response("falta MP_TICKET en los secretos de la función", { status: 500 });
 
   const trabajo = repasarYAnotar();
