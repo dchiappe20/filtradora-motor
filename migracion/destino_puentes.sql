@@ -116,3 +116,12 @@ create or replace function public.mp_ticket() returns text
 $$;
 revoke all on function public.mp_ticket() from public, anon, authenticated;
 grant execute on function public.mp_ticket() to service_role;
+
+-- 5. Sin llaves foráneas hacia la copia de core: la copia se rehace entera cada
+--    5 min y con ON DELETE CASCADE borraría filtros, foros y licitaciones.
+do $$ declare r record; begin
+  for r in select format('alter table %s drop constraint %I', conrelid::regclass, conname) q
+             from pg_constraint where contype = 'f' and confrelid::regclass::text like 'core.%' loop
+    execute r.q;
+  end loop;
+end $$;
